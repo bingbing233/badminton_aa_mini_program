@@ -409,6 +409,14 @@ Component({
           else setTimeout(draw, 50)
         })
       }
+    },
+
+    // 转发给朋友：实现该函数后右上角「转发给朋友」菜单才会点亮
+    onShareAppMessage() {
+      return {
+        title: '🏸 羽毛球 AA 计算器｜场地费、球费一键算清',
+        path: '/pages/index/index'
+      }
     }
   }
 })
