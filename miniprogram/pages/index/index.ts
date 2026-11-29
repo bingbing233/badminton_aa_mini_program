@@ -1,5 +1,5 @@
 // pages/index/index.ts
-import { CalcResult, ExtraInput, PersonRow, calculateFeeLabels, runCalculation } from '../../utils/calculator'
+import { CalcResult, ExtraInput, SlotCard, calculateFeeLabels, runCalculation } from '../../utils/calculator'
 
 /* ========== 账单图片绘制（离屏 canvas） ========== */
 const BILL_W = 750
@@ -32,16 +32,44 @@ function billWrap(ctx: any, text: string, maxW: number): string[] {
   return lines
 }
 
-// 每人卡片最多显示 4 条明细，避免图片过长
-function billChipCount(p: PersonRow): number { return Math.min(p.chips.length, 4) }
-// 卡片高度：基础 + 带的人明细块 + 时段明细
-function billCardHeight(p: PersonRow): number {
-  return 156 + p.guests.length * 34 + billChipCount(p) * 36
+// ===== 各时段分摊卡片布局 =====
+const SLOT_CHIP_FONT = 22
+const SLOT_CHIP_PAD = 16
+const SLOT_CHIP_GAP = 12
+const SLOT_CHIP_H = 34
+const SLOT_CHIP_STEP = 42
+
+// 估算文本宽度（不依赖 canvas，供高度计算与绘制共用，保证一致）
+function billTextWidth(text: string, fontSize: number): number {
+  let w = 0
+  for (const ch of text) {
+    w += /[\u4e00-\u9fa5\uff00-\uffef]/.test(ch) ? fontSize : fontSize * 0.56
+  }
+  return w
+}
+
+// 计算参与人标签需要的行数
+function billChipRows(whoChips: string[], maxW: number): number {
+  if (!whoChips.length) return 0
+  let rows = 1
+  let lineW = 0
+  for (const name of whoChips) {
+    const cw = billTextWidth(name, SLOT_CHIP_FONT) + SLOT_CHIP_PAD * 2
+    if (lineW > 0 && lineW + SLOT_CHIP_GAP + cw > maxW) { rows++; lineW = cw }
+    else lineW += (lineW > 0 ? SLOT_CHIP_GAP : 0) + cw
+  }
+  return rows
+}
+
+function billSlotCardHeight(slot: SlotCard): number {
+  const innerW = BILL_W - BILL_PAD * 2 - 60
+  const rows = billChipRows(slot.whoChips, innerW)
+  return rows ? 198 + (rows - 1) * SLOT_CHIP_STEP + SLOT_CHIP_H + 24 : 170
 }
 
 function billImageHeight(result: CalcResult): number {
-  let y = 470 // header(210) + summary 起点/高度 + 分区标题后的位置
-  result.personRows.forEach(p => { y += billCardHeight(p) + 16 })
+  let y = 470 // header(210) + summary + 分区标题后的位置
+  result.slotCards.forEach(s => { y += billSlotCardHeight(s) + 16 })
   y += 8 + 90 + 18 + 30 + 30 // 说明预留 3 行 + 页脚 + 底部留白
   return Math.ceil(y)
 }
@@ -63,10 +91,10 @@ function paintBill(ctx: any, result: CalcResult, height: number) {
   ctx.fillRect(0, 0, W, 210)
   ctx.fillStyle = '#ffffff'
   ctx.font = 'bold 42px sans-serif'
-  ctx.fillText('羽毛球 AA · 收款账单', BILL_PAD, 52)
+  ctx.fillText('羽毛球 AA · 时段分摊', BILL_PAD, 52)
   ctx.fillStyle = 'rgba(255,255,255,0.85)'
   ctx.font = '24px sans-serif'
-  ctx.fillText('费用 · 明细 · 每人应收，一目了然', BILL_PAD, 116)
+  ctx.fillText('各时段场地费 · 参与人 · 每人费用，一目了然', BILL_PAD, 116)
   const d = new Date()
   const dateStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
   ctx.fillText(dateStr, BILL_PAD, 158)
@@ -95,65 +123,54 @@ function paintBill(ctx: any, result: CalcResult, height: number) {
   // 分区标题
   let y = sy + 150 + 34
   ctx.fillStyle = '#2b2545'; ctx.font = 'bold 30px sans-serif'
-  ctx.fillText('每人应收', BILL_PAD, y)
+  ctx.fillText('各时段分摊', BILL_PAD, y)
   ctx.fillStyle = '#7c5ce7'; ctx.font = '22px sans-serif'; ctx.textAlign = 'right'
-  ctx.fillText(result.payersText + ' 人', W - BILL_PAD, y + 6)
+  ctx.fillText(result.slotCards.length + ' 个时段', W - BILL_PAD, y + 6)
   ctx.textAlign = 'left'
   y += 52
 
-  // 每人卡片
-  result.personRows.forEach(p => {
-    const ch = billChipCount(p)
-    const cardH = billCardHeight(p)
+  // 各时段分摊卡片
+  result.slotCards.forEach(slot => {
+    const cardH = billSlotCardHeight(slot)
+    const col = CHIP_COLORS[slot.cls] || CHIP_COLORS.s0
     ctx.fillStyle = '#ffffff'
     billRoundRect(ctx, BILL_PAD, y, W - BILL_PAD * 2, cardH, 26)
     ctx.fill()
-    // 头像
-    ctx.fillStyle = '#efe9ff'
-    billRoundRect(ctx, BILL_PAD + 22, y + 22, 56, 56, 18)
+    // 左侧色条
+    ctx.fillStyle = col.fg
+    billRoundRect(ctx, BILL_PAD, y + 24, 8, cardH - 48, 4)
     ctx.fill()
-    ctx.fillStyle = '#7c5ce7'; ctx.font = 'bold 30px sans-serif'
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle'
-    ctx.fillText(p.avatar, BILL_PAD + 50, y + 50)
-    ctx.textBaseline = 'top'; ctx.textAlign = 'left'
-    // 名字 / 说明 / 金额
-    ctx.fillStyle = '#2b2545'; ctx.font = 'bold 32px sans-serif'
-    ctx.fillText(p.name, BILL_PAD + 96, y + 26)
-    ctx.fillStyle = '#a39dba'; ctx.font = '20px sans-serif'
-    ctx.fillText(p.sub, BILL_PAD + 96, y + 68)
-    ctx.fillStyle = '#7c5ce7'; ctx.font = 'bold 40px sans-serif'; ctx.textAlign = 'right'
-    ctx.fillText(p.amountText, W - BILL_PAD - 24, y + 28)
+    // 时段序号
+    ctx.fillStyle = col.fg; ctx.font = 'bold 30px sans-serif'; ctx.textAlign = 'left'
+    ctx.fillText(slot.label, BILL_PAD + 30, y + 24)
+    // 场地费
+    ctx.fillStyle = '#8b86a8'; ctx.font = '24px sans-serif'; ctx.textAlign = 'right'
+    ctx.fillText(slot.feeText, W - BILL_PAD - 24, y + 28)
     ctx.textAlign = 'left'
-    // 带的人应付明细（暖色块，突出「别人付给你」）
-    let cy = y + 112
-    if (p.guests.length) {
-      const gh = p.guests.length * 34 + 26
-      ctx.fillStyle = '#fff6ee'
-      billRoundRect(ctx, BILL_PAD + 22, cy, W - BILL_PAD * 2 - 44, gh, 14)
-      ctx.fill()
-      ctx.fillStyle = '#c07a45'; ctx.font = '20px sans-serif'
-      ctx.fillText('带的人应付给你', BILL_PAD + 36, cy + 12)
-      let gy = cy + 40
-      p.guests.forEach(g => {
-        ctx.fillStyle = '#5a4a3f'; ctx.font = '22px sans-serif'; ctx.textAlign = 'left'
-        ctx.fillText(g.name, BILL_PAD + 36, gy)
-        ctx.fillStyle = '#e07a3c'; ctx.font = 'bold 24px sans-serif'; ctx.textAlign = 'right'
-        ctx.fillText(g.amountText, W - BILL_PAD - 36, gy)
-        ctx.textAlign = 'left'
-        gy += 34
-      })
-      cy += gh + 10
-    }
-    // 明细 chips
-    for (let k = 0; k < ch; k++) {
-      const c = p.chips[k]
-      const col = CHIP_COLORS[c.cls] || CHIP_COLORS.s0
-      ctx.fillStyle = col.bg
-      billRoundRect(ctx, BILL_PAD + 24, cy, W - BILL_PAD * 2 - 48, 30, 10)
-      ctx.fill()
-      ctx.fillStyle = col.fg; ctx.font = '21px sans-serif'
-      ctx.fillText(c.text, BILL_PAD + 34, cy + 5, W - BILL_PAD * 2 - 68)
-      cy += 36
+    // 时间
+    ctx.fillStyle = '#a39dba'; ctx.font = '22px sans-serif'
+    ctx.fillText(slot.time, BILL_PAD + 30, y + 66)
+    // 分摊结果
+    ctx.fillStyle = '#7c5ce7'; ctx.font = 'bold 26px sans-serif'
+    ctx.fillText(slot.shareText, BILL_PAD + 30, y + 102)
+    // 分隔线
+    ctx.fillStyle = '#f0edf8'; ctx.fillRect(BILL_PAD + 30, y + 146, W - BILL_PAD * 2 - 60, 2)
+    // 参与人
+    if (slot.whoChips.length) {
+      ctx.fillStyle = '#8b86a8'; ctx.font = '20px sans-serif'
+      ctx.fillText('参与人', BILL_PAD + 30, y + 162)
+      const maxX = W - BILL_PAD - 30
+      let cx = BILL_PAD + 30, cy = y + 194
+      for (const name of slot.whoChips) {
+        const cw = billTextWidth(name, SLOT_CHIP_FONT) + SLOT_CHIP_PAD * 2
+        if (cx > BILL_PAD + 30 && cx + cw > maxX) { cx = BILL_PAD + 30; cy += SLOT_CHIP_STEP }
+        ctx.fillStyle = col.bg
+        billRoundRect(ctx, cx, cy, cw, SLOT_CHIP_H, 12)
+        ctx.fill()
+        ctx.fillStyle = col.fg; ctx.font = SLOT_CHIP_FONT + 'px sans-serif'
+        ctx.fillText(name, cx + SLOT_CHIP_PAD, cy + 6)
+        cx += cw + SLOT_CHIP_GAP
+      }
     }
     y += cardH + 16
   })
