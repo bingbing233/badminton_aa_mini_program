@@ -47,14 +47,14 @@
       <view class="remove-btn" data-index="{{index}}" bindtap="removeExtra">×</view>
     </view>
     <view class="add-btn" bindtap="addExtra">＋ 添加一项</view>
-    <view class="hint"><text class="hl">按人次</text>＝每个上场的人（含 +1）各一份；<text class="hl">按收款人</text>＝每个报名的人各一份。金额留空自动忽略。</view>
+    <view class="hint"><text class="hl">按人次</text>＝名单里每个人（含 +1、+2 编号行）各一份；<text class="hl">按收款人</text>＝按报名的收款人各一份。金额留空自动忽略。</view>
   </view>
 
   <!-- 3. 名单 -->
   <view class="card">
     <view class="card-head"><view class="step">3</view><view class="card-title">接龙名单</view><view class="card-tip">直接粘贴</view></view>
     <textarea class="roster" value="{{roster}}" placeholder="粘贴接龙名单" bindinput="onRosterInput" auto-height="{{false}}" maxlength="-1" />
-    <view class="hint">人数 <text class="hl">+1 / 加1 / 带2人 / 2人</text> 均可；时段 <text class="hl">（1-3点）/（1点到3点）/（12:00-15:00）/（全场）</text> 均可，没写默认全场。</view>
+    <view class="hint">每行算 1 人；<text class="hl">+1 / 加1 / +2</text> 是编号（如「小李+2」＝小李带的第 2 人，只算 1 人）；时段 <text class="hl">（1-3点）/（1点到3点）/（12:00-15:00）/（全场）</text> 均可，没写默认全场。</view>
     <view class="actions">
       <view class="btn btn-primary" bindtap="onCalculate">计算应收金额</view>
       <view class="btn btn-line" bindtap="onReset">清空重填</view>

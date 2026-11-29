@@ -163,11 +163,17 @@ function parseRoster(text: string, count: number, session: SessionInfo): Parsed 
   const cleanName = (s: string): string =>
     s.replace(/[（(][^）)]*[）)]/g, '').replace(/\s+/g, ' ').trim()
 
-  function parseCount(namePart: string): { owner: string; count: number } | null {
-    let m = namePart.match(/^(.+?)\s*(?:\+|加|带)\s*(\d+)\s*(?:人|位|个)?\s*$/)
-    if (m) return { owner: m[1].trim(), count: Number(m[2]) }
-    m = namePart.match(/^(.+?)\s+(\d+)\s*(?:人|位|个)\s*$/)
-    if (m) return { owner: m[1].trim(), count: Number(m[2]) }
+  // 解析「姓名+N」：N 是编号（如「小李+2」表示小李带的第 2 人），不是人数
+  function parseCount(namePart: string): { owner: string; tag: number } | null {
+    // 归一化全角加号 / 全角数字，兼容中文输入法（微信接龙里很常见）
+    const norm = namePart
+      .replace(/＋/g, '+')
+      .replace(/[０-９]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
+    let m = norm.match(/^(.+?)\s*(?:\+|加|带)\s*(\d+)\s*(?:人|位|个)?\s*$/)
+    if (m) return { owner: m[1].trim(), tag: Number(m[2]) }
+    // 数字紧贴名字且带单位，如「张三2人」
+    m = norm.match(/^(.+?)\s*(\d+)\s*(?:人|位|个)\s*$/)
+    if (m) return { owner: m[1].trim(), tag: Number(m[2]) }
     return null
   }
 
@@ -179,7 +185,8 @@ function parseRoster(text: string, count: number, session: SessionInfo): Parsed 
     const seq = Number(matched[1])
     if (seq !== expectedSeq) return
     expectedSeq++
-    const raw = matched[2]
+    // 归一化全角数字，避免时段识别失效（如「（１２:００-１５:００）」）
+    const raw = matched[2].replace(/[０-９]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
     const slots = slotsFrom(raw)
     if (!slots) {
       issues.push(`第 ${idx + 1} 行「${raw}」时段无法识别，请写成（1-3点）或（12:00-15:00）等场次内的时间。`)
@@ -199,13 +206,11 @@ function parseRoster(text: string, count: number, session: SessionInfo): Parsed 
         payers.set(ownerKey, { key: ownerKey, name: owner, displayName: owner, amount: 0, parts: [] })
         lastByName.set(owner, ownerKey)
       }
-      const n = Math.max(1, Math.min(20, plus.count))
-      for (let i = 0; i < n; i++) {
-        people.push({
-          name: owner + '的+' + n + '人' + (n > 1 ? `(${i + 1})` : ''),
-          payerKey: ownerKey, slots: slots.slice(), guest: true
-        })
-      }
+      // 每一行报名算 1 个人；N 只是「小李+2」里的编号，用于显示，不放大人数
+      people.push({
+        name: namePart,
+        payerKey: ownerKey, slots: slots.slice(), guest: true
+      })
     } else {
       if (!namePart) return
       const key = 'payer-' + idx
@@ -357,8 +362,8 @@ export function runCalculation(input: CalcInput): CalcOutcome {
 
   const slotCards: SlotCard[] = []
   for (let s = 0; s < duration; s++) {
-    const who = Array.from(new Set(slotPeople[s].map(p =>
-      p.name.replace(/的\+\d+人.*/, '（+1）'))))
+    // 每行报名即一人，直接展示名单里的名字（如「小李+1」「小李+2」）
+    const who = Array.from(new Set(slotPeople[s].map(p => p.name)))
     slotCards.push({
       label: `第 ${s + 1} 时段`,
       time: `${session.clockHours[s]}:00 – ${session.nextClockHour(session.clockHours[s])}:00`,
