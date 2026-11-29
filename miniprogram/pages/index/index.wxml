@@ -88,6 +88,14 @@
           </view>
           <view class="person-amount">{{item.amountText}}</view>
         </view>
+        <view class="guest-pays" wx:if="{{item.guests.length}}">
+          <view class="guest-pays-title">带的人应付给你</view>
+          <view class="guest-pay-row" wx:for="{{item.guests}}" wx:for-item="g" wx:key="index">
+            <text class="guest-name">{{g.name}}</text>
+            <text class="guest-arrow">→</text>
+            <text class="guest-amount">{{g.amountText}}</text>
+          </view>
+        </view>
         <view class="chips">
           <text class="chip {{chip.cls}}" wx:for="{{item.chips}}" wx:for-item="chip" wx:key="index">{{chip.text}}</text>
         </view>

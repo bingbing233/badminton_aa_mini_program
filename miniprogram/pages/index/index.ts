@@ -34,7 +34,10 @@ function billWrap(ctx: any, text: string, maxW: number): string[] {
 
 // 每人卡片最多显示 4 条明细，避免图片过长
 function billChipCount(p: PersonRow): number { return Math.min(p.chips.length, 4) }
-function billCardHeight(p: PersonRow): number { return 132 + billChipCount(p) * 36 }
+// 卡片高度：基础 + 带的人明细块 + 时段明细
+function billCardHeight(p: PersonRow): number {
+  return 156 + p.guests.length * 34 + billChipCount(p) * 36
+}
 
 function billImageHeight(result: CalcResult): number {
   let y = 470 // header(210) + summary 起点/高度 + 分区标题后的位置
@@ -121,8 +124,27 @@ function paintBill(ctx: any, result: CalcResult, height: number) {
     ctx.fillStyle = '#7c5ce7'; ctx.font = 'bold 40px sans-serif'; ctx.textAlign = 'right'
     ctx.fillText(p.amountText, W - BILL_PAD - 24, y + 28)
     ctx.textAlign = 'left'
-    // 明细 chips
+    // 带的人应付明细（暖色块，突出「别人付给你」）
     let cy = y + 112
+    if (p.guests.length) {
+      const gh = p.guests.length * 34 + 26
+      ctx.fillStyle = '#fff6ee'
+      billRoundRect(ctx, BILL_PAD + 22, cy, W - BILL_PAD * 2 - 44, gh, 14)
+      ctx.fill()
+      ctx.fillStyle = '#c07a45'; ctx.font = '20px sans-serif'
+      ctx.fillText('带的人应付给你', BILL_PAD + 36, cy + 12)
+      let gy = cy + 40
+      p.guests.forEach(g => {
+        ctx.fillStyle = '#5a4a3f'; ctx.font = '22px sans-serif'; ctx.textAlign = 'left'
+        ctx.fillText(g.name, BILL_PAD + 36, gy)
+        ctx.fillStyle = '#e07a3c'; ctx.font = 'bold 24px sans-serif'; ctx.textAlign = 'right'
+        ctx.fillText(g.amountText, W - BILL_PAD - 36, gy)
+        ctx.textAlign = 'left'
+        gy += 34
+      })
+      cy += gh + 10
+    }
+    // 明细 chips
     for (let k = 0; k < ch; k++) {
       const c = p.chips[k]
       const col = CHIP_COLORS[c.cls] || CHIP_COLORS.s0
@@ -344,7 +366,11 @@ Component({
     onCopyBill() {
       const result = this.data.result
       if (!result) return
-      const lines = result.personRows.map(p => `${p.name}  ${p.amountText}`)
+      const lines: string[] = []
+      result.personRows.forEach(p => {
+        lines.push(`${p.name}  ${p.amountText}`)
+        p.guests.forEach(g => lines.push(`   ${g.name} → ${p.name}  ${g.amountText}`))
+      })
       const text = `🏸 羽毛球 AA 收款清单\n费用总计 ${result.total}\n─────────────\n${lines.join('\n')}`
       wx.setClipboardData({
         data: text,

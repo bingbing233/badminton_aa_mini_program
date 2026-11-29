@@ -23,12 +23,18 @@ export interface Chip {
   cls: string
 }
 
+export interface GuestPay {
+  name: string
+  amountText: string
+}
+
 export interface PersonRow {
   name: string
   avatar: string
   amountText: string
   sub: string
   chips: Chip[]
+  guests: GuestPay[]
 }
 
 export interface SlotCard {
@@ -64,6 +70,23 @@ export type CalcOutcome =
 export const money = (n: number): string =>
   '¥' + (Math.round((n + Number.EPSILON) * 100) / 100).toFixed(2)
 
+// 最大余额法：把 totalCents 按 rawCents 的比例分配，逐分对齐，保证各份之和恰为 totalCents
+function apportion(rawCents: number[], totalCents: number): number[] {
+  const base = rawCents.map(x => Math.floor(x + 1e-9))
+  let remain = totalCents - base.reduce((a, b) => a + b, 0)
+  const order = rawCents
+    .map((x, i) => ({ i, frac: x - base[i] }))
+    .sort((a, b) => b.frac - a.frac || a.i - b.i)
+  if (remain > 0) {
+    for (let k = 0; k < remain; k++) base[order[k % order.length].i]++
+  } else if (remain < 0) {
+    for (let k = order.length - 1; remain < 0; k = (k - 1 + order.length) % order.length, remain++) {
+      base[order[k].i]--
+    }
+  }
+  return base.map(c => c / 100)
+}
+
 interface SessionInfo {
   sessionStart: number
   clockHours: number[]
@@ -83,7 +106,7 @@ interface Payer {
   name: string
   displayName: string
   amount: number
-  parts: { key: string; share: number; person: string }[]
+  parts: { key: string; share: number; person: string; guest: boolean }[]
 }
 
 interface Parsed {
@@ -286,7 +309,7 @@ export function runCalculation(input: CalcInput): CalcOutcome {
       slotPeople[s].forEach(p => {
         const payer = findPayer(p)
         payer.amount += share
-        payer.parts.push({ key: 'slot-' + s, share, person: p.name })
+        payer.parts.push({ key: 'slot-' + s, share, person: p.name, guest: p.guest })
       })
     }
   }
@@ -297,34 +320,21 @@ export function runCalculation(input: CalcInput): CalcOutcome {
       const share = ex.amount / payers.length
       payers.forEach(p => {
         p.amount += share
-        p.parts.push({ key: 'extra-' + i, share, person: p.displayName })
+        p.parts.push({ key: 'extra-' + i, share, person: p.displayName, guest: false })
       })
     } else {
       const share = ex.amount / people.length
       people.forEach(p => {
         const payer = findPayer(p)
         payer.amount += share
-        payer.parts.push({ key: 'extra-' + i, share, person: p.name })
+        payer.parts.push({ key: 'extra-' + i, share, person: p.name, guest: p.guest })
       })
     }
   })
 
   const totalAmount = fees.reduce((a, b) => a + b, 0) + extras.reduce((a, e) => a + e.amount, 0)
   const totalCents = Math.round(totalAmount * 100)
-  const rawCents = payers.map(p => p.amount * 100)
-  const base = rawCents.map(x => Math.floor(x + 1e-9))
-  let remain = totalCents - base.reduce((a, b) => a + b, 0)
-  const order = payers
-    .map((_, i) => ({ i, frac: rawCents[i] - base[i] }))
-    .sort((a, b) => b.frac - a.frac || a.i - b.i)
-  if (remain > 0) {
-    for (let k = 0; k < remain; k++) base[order[k % order.length].i]++
-  } else if (remain < 0) {
-    for (let k = order.length - 1; remain < 0; k = (k - 1 + order.length) % order.length, remain++) {
-      base[order[k].i]--
-    }
-  }
-  const rounded = base.map(c => c / 100)
+  const rounded = apportion(payers.map(p => p.amount * 100), totalCents)
 
   const keyLabel = (key: string): string => {
     if (key.indexOf('slot-') === 0) {
@@ -351,12 +361,31 @@ export function runCalculation(input: CalcInput): CalcOutcome {
       }
     })
     const nParts = p.parts.filter(x => x.key.indexOf('slot-') === 0).length
+
+    // 按「人」聚合份额，再按本收款人应收总额分币，得到每个人应付明细
+    const byPerson = new Map<string, { sum: number; guest: boolean }>()
+    p.parts.forEach(part => {
+      const cur = byPerson.get(part.person) || { sum: 0, guest: part.guest }
+      cur.sum += part.share
+      byPerson.set(part.person, cur)
+    })
+    const personNames = Array.from(byPerson.keys())
+    const personAmounts = apportion(
+      personNames.map(n => byPerson.get(n)!.sum * 100),
+      Math.round(rounded[i] * 100)
+    )
+    const guests: GuestPay[] = personNames
+      .map((n, idx) => ({ name: n, guest: byPerson.get(n)!.guest, amount: personAmounts[idx] }))
+      .filter(x => x.guest)
+      .map(x => ({ name: x.name, amountText: money(x.amount) }))
+
     return {
       name: p.displayName,
       avatar: p.displayName.charAt(0),
       amountText: money(rounded[i]),
       sub: `参与 ${nParts} 个时段份额 · 共 ${p.parts.length} 笔`,
-      chips
+      chips,
+      guests
     }
   })
 
